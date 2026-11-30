@@ -814,25 +814,14 @@ def update_secret_santa_sheet(spreadsheet_id, sheet_name, DatabaseConnection):
     result = sheet.values().get(spreadsheetId=spreadsheet_id, range=range_name).execute()
     values = result.get('values', [])
 
-    if values:
-        headers = values[0]
-
-        body = {
-            'values': [[] for _ in range(len(values) - 1)]
-        }
-        sheet.values().update(
-            spreadsheetId=spreadsheet_id,
-            range=f'{sheet_name}!A2:F',
-            valueInputOption='RAW',
-            body=body
-        ).execute()
+    headers = values[0] if values else ['Отримувач', 'Таємний Санта', 'Адреса', 'Телефон', 'Побажання', 'Небажане']
+    # очищаємо все під заголовком (порожні масиви в update нічого не стирають)
+    sheet.values().clear(spreadsheetId=spreadsheet_id, range=f'{sheet_name}!A2:F').execute()
 
     with DatabaseConnection() as (conn, cursor):
         cursor.execute(
             'SELECT receiver.name, giver.name, ssi.address, ssi.phone, ssi.request, ssi.aversions '
             'FROM secret_santa_info ssi '
-            'JOIN employees receiver ON ssi.employee_id = receiver.id '
-            'JOIN employees giver ON ssi.secret_santa_id = giver.id '
             'LEFT JOIN employees receiver ON ssi.employee_id = receiver.id '
             'LEFT JOIN employees giver ON ssi.secret_santa_id = giver.id '
             'ORDER BY receiver.name'

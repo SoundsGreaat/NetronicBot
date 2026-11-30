@@ -12,7 +12,7 @@ from handlers.authorization import authorized_only
 from integrations.google_api_functions import read_credentials_from_sheet, approve_and_parse_to_database
 from integrations.telethon_functions import send_photo
 from utils.logger import logger
-from utils.main_menu_buttons import main_menu, admin_menu, button_names, old_button_names
+from utils.main_menu_buttons import main_menu, admin_menu, secret_santa_menu_markup, button_names, old_button_names
 from utils.make_card import make_card
 from utils.scheduler import scheduler, run_create_monthly_commendation_details_sheet, \
     run_update_all_commendations_in_sheet, run_update_commendations_in_sheet
@@ -37,7 +37,7 @@ def send_main_menu(message):
     if is_admin:
         user_reply_markup = admin_menu
     elif secret_santa_started:
-        user_reply_markup = secret_santa_menu
+        user_reply_markup = secret_santa_menu_markup
     else:
         user_reply_markup = main_menu
     with open('../assets/images/netronic_logo.png', 'rb') as photo:
