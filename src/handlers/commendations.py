@@ -11,6 +11,7 @@ from integrations.telethon_functions import send_photo
 from utils.logger import logger
 from utils.make_card import make_card, make_card_old
 from utils.main_menu_buttons import button_names
+from utils.messages import safe_delete_message, card_session_ok
 from utils.scheduler import scheduler, run_update_commendations_in_sheet, \
     run_create_monthly_commendation_details_sheet, run_update_all_commendations_in_sheet
 
@@ -209,7 +210,7 @@ def confirm_delete_commendation(call):
 
     scheduler.add_job(run_update_commendations_in_sheet, trigger='date', run_date=datetime.datetime.now())
 
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
     logger.info(f'Commendation {commendation_id} deleted by {call.from_user.username}.')
     bot.send_message(call.message.chat.id, '✅ Подяку видалено.')
 
@@ -278,11 +279,13 @@ def thanks_send_sender(call):
     message.chat.id) == 'thanks_send_sender_mod')
 @authorized_only(user_type='users')
 def thanks_send_sender_ans(message):
+    if not card_session_ok(message.chat.id, 'sent_message'):
+        return
     process_in_progress[message.chat.id] = 'thanks_search_mod'
 
     sender_name = message.text
     make_card_data[message.chat.id]['sender_name'] = sender_name
-    bot.delete_message(message.chat.id, message.message_id)
+    safe_delete_message(message.chat.id, message.message_id)
     sent_message = make_card_data[message.chat.id]['sent_message']
 
     cancel_btn = types.InlineKeyboardButton(text='❌ Скасувати', callback_data='cancel_send_thanks')
@@ -298,6 +301,8 @@ def thanks_send_sender_ans(message):
     message.chat.id) == 'thanks_search_mod')
 @authorized_only(user_type='users')
 def proceed_thanks_search(message):
+    if not card_session_ok(message.chat.id, 'sent_message'):
+        return
     search_query = message.text
     found_contacts = find_contact_by_name(search_query)
     sent_message = make_card_data[message.chat.id]['sent_message']
@@ -316,7 +321,7 @@ def proceed_thanks_search(message):
             markup.add(btn)
         cancel_btn = types.InlineKeyboardButton(text='❌ Скасувати', callback_data='cancel_send_thanks')
         markup.add(cancel_btn)
-        bot.delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, message.message_id)
         sent_message = bot.edit_message_text('🔍 Оберіть співробітника:', message.chat.id, sent_message.message_id,
                                              reply_markup=markup)
 
@@ -324,6 +329,9 @@ def proceed_thanks_search(message):
 @bot.callback_query_handler(func=lambda call: call.data.startswith('thanksmod_'))
 @authorized_only(user_type='users')
 def proceed_send_thanks(call):
+    # 'branch' is chosen at the first step; without it this is an old button from before a restart
+    if not card_session_ok(call.message.chat.id, 'branch'):
+        return
     employee_id = int(call.data.split('_')[1])
     process_in_progress[call.message.chat.id] = 'send_thanks_mod'
     with DatabaseConnection() as (conn, cursor):
@@ -358,9 +366,10 @@ def proceed_send_thanks(call):
 @bot.callback_query_handler(func=lambda call: call.data.startswith('valuemod_'))
 @authorized_only(user_type='users')
 def select_value(call):
+    if not card_session_ok(call.message.chat.id, 'employee_name_basic', 'branch'):
+        return
     value_id = int(call.data.split('_')[1])
     make_card_data[call.message.chat.id]['value'] = value_id
-    employee_name_basic = make_card_data[call.message.chat.id]['employee_name_basic']
 
     sent_message = bot.edit_message_text(
         '📝 Введіть текст подяки (не більше 150 символів):',
@@ -373,6 +382,12 @@ def select_value(call):
     message.chat.id) == 'send_thanks_mod')
 @authorized_only(user_type='users')
 def send_thanks_name_mod(message, position_changed=False):
+    if not card_session_ok(message.chat.id, 'employee_name_basic', 'employee_position', 'branch', 'sent_message'):
+        return
+    if 'value' not in make_card_data[message.chat.id]:
+        # the bot already waits for text while the value buttons are still on screen
+        bot.reply_to(message, '👆 Спочатку оберіть цінність кнопкою вище, а потім надішліть текст подяки.')
+        return
     if len(message.text) >= 150:
         bot.reply_to(message, '❗️ Текст подяки не може перевищувати 150 символів.')
         return
@@ -382,8 +397,8 @@ def send_thanks_name_mod(message, position_changed=False):
     if not make_card_data[message.chat.id].get('thanks_text'):
         make_card_data[message.chat.id]['thanks_text'] = message.text
         sent_message = make_card_data[message.chat.id]['sent_message']
-        bot.delete_message(message.chat.id, message.message_id)
-        bot.delete_message(message.chat.id, sent_message.message_id)
+        safe_delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, sent_message.message_id)
         data_filled = True
 
     if data_filled or position_changed:
@@ -426,8 +441,11 @@ def send_thanks_name_mod(message, position_changed=False):
 @bot.callback_query_handler(func=lambda call: call.data == 'confirm_send_thanks_mod')
 @authorized_only(user_type='users')
 def confirm_send_thanks(call):
+    if not card_session_ok(call.message.chat.id, 'sent_message', 'employee_telegram_id', 'image', 'employee_id',
+                           'thanks_text', 'employee_position', 'value', 'branch'):
+        return
     sent_message = make_card_data[call.message.chat.id]['sent_message']
-    bot.delete_message(call.message.chat.id, sent_message.message_id)
+    safe_delete_message(call.message.chat.id, sent_message.message_id)
     recipient_id = make_card_data[call.message.chat.id]['employee_telegram_id']
     image = make_card_data[call.message.chat.id]['image']
 
@@ -467,15 +485,16 @@ def confirm_send_thanks(call):
     bot.send_photo(call.message.chat.id, image, caption='✅ Подяку надіслано на модерацію.'
                                                         '\nДякуємо за вашу залученість!')
 
-    del make_card_data[call.message.chat.id]
-    if process_in_progress.get(call.message.chat.id):
-        del process_in_progress[call.message.chat.id]
+    make_card_data.pop(call.message.chat.id, None)
+    process_in_progress.pop(call.message.chat.id, None)
 
 
 @bot.callback_query_handler(func=lambda call: call.data == 'com_change_position_mod')
 @authorized_only(user_type='users')
 def com_change_position(call):
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
+    if not card_session_ok(call.message.chat.id, 'image'):
+        return
     process_in_progress[call.message.chat.id] = 'com_change_position_mod'
     sent_message = bot.send_message(call.message.chat.id, '💼 Введіть нову посаду:')
     make_card_data[call.message.chat.id]['sent_message'] = sent_message
@@ -485,12 +504,14 @@ def com_change_position(call):
     message.chat.id) == 'com_change_position_mod')
 @authorized_only(user_type='users')
 def com_change_position_ans(message):
+    if not card_session_ok(message.chat.id, 'sent_message'):
+        return
     make_card_data[message.chat.id]['employee_position'] = message.text
     sent_message = make_card_data[message.chat.id]['sent_message']
-    bot.delete_message(message.chat.id, message.message_id)
-    bot.delete_message(message.chat.id, sent_message.message_id)
+    safe_delete_message(message.chat.id, message.message_id)
+    safe_delete_message(message.chat.id, sent_message.message_id)
 
-    del process_in_progress[message.chat.id]
+    process_in_progress.pop(message.chat.id, None)
 
     send_thanks_name_mod(message, position_changed=True)
 
@@ -515,6 +536,8 @@ def send_thanks(call):
     message.chat.id) == 'thanks_search')
 @authorized_only(user_type='moderators')
 def proceed_thanks_search(message):
+    if not card_session_ok(message.chat.id, 'sent_message'):
+        return
     search_query = message.text
     found_contacts = find_contact_by_name(search_query)
     sent_message = make_card_data[message.chat.id]['sent_message']
@@ -533,7 +556,7 @@ def proceed_thanks_search(message):
             markup.add(btn)
         cancel_btn = types.InlineKeyboardButton(text='❌ Скасувати', callback_data='cancel_send_thanks')
         markup.add(cancel_btn)
-        bot.delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, message.message_id)
         sent_message = bot.edit_message_text('🔍 Оберіть співробітника:', message.chat.id, sent_message.message_id,
                                              reply_markup=markup)
 
@@ -566,6 +589,8 @@ def proceed_send_thanks(call):
     message.chat.id) == 'send_thanks')
 @authorized_only(user_type='moderators')
 def send_thanks_name(message, position_changed=False):
+    if not card_session_ok(message.chat.id, 'employee_name_basic', 'employee_position', 'sent_message'):
+        return
     if len(message.text) >= 150:
         bot.reply_to(message, '❗️ Текст подяки не може перевищувати 150 символів.')
         return
@@ -575,8 +600,8 @@ def send_thanks_name(message, position_changed=False):
     if not make_card_data[message.chat.id].get('thanks_text'):
         make_card_data[message.chat.id]['thanks_text'] = message.text
         sent_message = make_card_data[message.chat.id]['sent_message']
-        bot.delete_message(message.chat.id, message.message_id)
-        bot.delete_message(message.chat.id, sent_message.message_id)
+        safe_delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, sent_message.message_id)
         data_filled = True
 
     if data_filled or position_changed:
@@ -614,8 +639,11 @@ def send_thanks_name(message, position_changed=False):
 @bot.callback_query_handler(func=lambda call: call.data == 'confirm_send_thanks')
 @authorized_only(user_type='moderators')
 def confirm_send_thanks(call):
+    if not card_session_ok(call.message.chat.id, 'sent_message', 'employee_telegram_id', 'image', 'employee_id',
+                           'thanks_text', 'employee_position'):
+        return
     sent_message = make_card_data[call.message.chat.id]['sent_message']
-    bot.delete_message(call.message.chat.id, sent_message.message_id)
+    safe_delete_message(call.message.chat.id, sent_message.message_id)
     recipient_id = make_card_data[call.message.chat.id]['employee_telegram_id']
     image = make_card_data[call.message.chat.id]['image']
 
@@ -665,7 +693,9 @@ def confirm_send_thanks(call):
 @bot.callback_query_handler(func=lambda call: call.data == 'com_change_position')
 @authorized_only(user_type='moderators')
 def com_change_position(call):
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
+    if not card_session_ok(call.message.chat.id, 'image'):
+        return
     process_in_progress[call.message.chat.id] = 'com_change_position'
     sent_message = bot.send_message(call.message.chat.id, '💼 Введіть нову посаду:')
     make_card_data[call.message.chat.id]['sent_message'] = sent_message
@@ -675,12 +705,14 @@ def com_change_position(call):
     message.chat.id) == 'com_change_position')
 @authorized_only(user_type='moderators')
 def com_change_position_ans(message):
+    if not card_session_ok(message.chat.id, 'sent_message'):
+        return
     make_card_data[message.chat.id]['employee_position'] = message.text
     sent_message = make_card_data[message.chat.id]['sent_message']
-    bot.delete_message(message.chat.id, message.message_id)
-    bot.delete_message(message.chat.id, sent_message.message_id)
+    safe_delete_message(message.chat.id, message.message_id)
+    safe_delete_message(message.chat.id, sent_message.message_id)
 
-    del process_in_progress[message.chat.id]
+    process_in_progress.pop(message.chat.id, None)
 
     send_thanks_name(message, position_changed=True)
 
@@ -688,13 +720,13 @@ def com_change_position_ans(message):
 @bot.callback_query_handler(func=lambda call: call.data == 'cancel_send_thanks')
 @authorized_only(user_type='users')
 def cancel_send_thanks(call):
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
     bot.send_message(call.message.chat.id, '🚪 Створення подяки скасовано.')
-    del make_card_data[call.message.chat.id]
-    del process_in_progress[call.message.chat.id]
+    make_card_data.pop(call.message.chat.id, None)
+    process_in_progress.pop(call.message.chat.id, None)
 
 
 @bot.callback_query_handler(func=lambda call: call.data == 'hide_message')
 @authorized_only(user_type='users')
 def hide_message(call):
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
