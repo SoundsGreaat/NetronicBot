@@ -11,6 +11,7 @@ from integrations.telethon_functions import send_photo
 from utils.logger import logger
 from utils.make_card import make_card_old
 from utils.main_menu_buttons import button_names
+from utils.messages import safe_delete_message, card_session_ok
 
 
 @bot.callback_query_handler(func=lambda call: call.data == 'show_awards')
@@ -148,7 +149,7 @@ def confirm_delete_award(call):
     # update_commendations_in_sheet('15_V8Z7fW-KP56dwpqbe0osjlJpldm6R5-bnUoBEgM1I',
     #                               'BOT AUTOFILL COMMENDATIONS',
     #                               DatabaseConnection)
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
     logger.info(f'Award {award_id} deleted by {call.from_user.username}.')
     bot.send_message(call.message.chat.id, '✅ Нагороду видалено.')
 
@@ -173,6 +174,8 @@ def send_award(call):
     message.chat.id) == 'award_search')
 @authorized_only(user_type='moderators')
 def proceed_award_search(message):
+    if not card_session_ok(message.chat.id, 'sent_message'):
+        return
     search_query = message.text
     found_contacts = find_contact_by_name(search_query)
     sent_message = make_card_data[message.chat.id]['sent_message']
@@ -191,7 +194,7 @@ def proceed_award_search(message):
             markup.add(btn)
         cancel_btn = types.InlineKeyboardButton(text='❌ Скасувати', callback_data='cancel_send_award')
         markup.add(cancel_btn)
-        bot.delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, message.message_id)
         sent_message = bot.edit_message_text('🔍 Оберіть співробітника:', message.chat.id, sent_message.message_id,
                                              reply_markup=markup)
 
@@ -224,13 +227,15 @@ def proceed_send_award(call):
     message.chat.id) == 'send_award')
 @authorized_only(user_type='moderators')
 def send_award_name(message, position_changed=False):
+    if not card_session_ok(message.chat.id, 'employee_name_basic', 'employee_position', 'sent_message'):
+        return
     data_filled = False
 
     if not make_card_data[message.chat.id].get('award_text'):
         make_card_data[message.chat.id]['award_text'] = message.text
         sent_message = make_card_data[message.chat.id]['sent_message']
-        bot.delete_message(message.chat.id, message.message_id)
-        bot.delete_message(message.chat.id, sent_message.message_id)
+        safe_delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, sent_message.message_id)
         data_filled = True
 
     if data_filled or position_changed:
@@ -261,8 +266,11 @@ def send_award_name(message, position_changed=False):
 @bot.callback_query_handler(func=lambda call: call.data == 'confirm_send_award')
 @authorized_only(user_type='moderators')
 def confirm_send_award(call):
+    if not card_session_ok(call.message.chat.id, 'sent_message', 'employee_telegram_id', 'image', 'employee_id',
+                           'award_text', 'employee_position'):
+        return
     sent_message = make_card_data[call.message.chat.id]['sent_message']
-    bot.delete_message(call.message.chat.id, sent_message.message_id)
+    safe_delete_message(call.message.chat.id, sent_message.message_id)
     recipient_id = make_card_data[call.message.chat.id]['employee_telegram_id']
     image = make_card_data[call.message.chat.id]['image']
 
@@ -295,15 +303,16 @@ def confirm_send_award(call):
 
     bot.send_photo(call.message.chat.id, image, caption='✅ Нагороду надіслано.')
 
-    del make_card_data[call.message.chat.id]
-    if process_in_progress.get(call.message.chat.id):
-        del process_in_progress[call.message.chat.id]
+    make_card_data.pop(call.message.chat.id, None)
+    process_in_progress.pop(call.message.chat.id, None)
 
 
 @bot.callback_query_handler(func=lambda call: call.data == 'awd_change_position')
 @authorized_only(user_type='moderators')
 def awd_change_position(call):
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
+    if not card_session_ok(call.message.chat.id, 'image'):
+        return
     process_in_progress[call.message.chat.id] = 'awd_change_position'
     sent_message = bot.send_message(call.message.chat.id, '💼 Введіть нову посаду:')
     make_card_data[call.message.chat.id]['sent_message'] = sent_message
@@ -313,12 +322,14 @@ def awd_change_position(call):
     message.chat.id) == 'awd_change_position')
 @authorized_only(user_type='moderators')
 def awd_change_position_ans(message):
+    if not card_session_ok(message.chat.id, 'sent_message'):
+        return
     make_card_data[message.chat.id]['employee_position'] = message.text
     sent_message = make_card_data[message.chat.id]['sent_message']
-    bot.delete_message(message.chat.id, message.message_id)
-    bot.delete_message(message.chat.id, sent_message.message_id)
+    safe_delete_message(message.chat.id, message.message_id)
+    safe_delete_message(message.chat.id, sent_message.message_id)
 
-    del process_in_progress[message.chat.id]
+    process_in_progress.pop(message.chat.id, None)
 
     send_award_name(message, position_changed=True)
 
@@ -326,8 +337,8 @@ def awd_change_position_ans(message):
 @bot.callback_query_handler(func=lambda call: call.data == 'cancel_send_award')
 @authorized_only(user_type='moderators')
 def cancel_send_award(call):
-    bot.delete_message(call.message.chat.id, call.message.message_id)
+    safe_delete_message(call.message.chat.id, call.message.message_id)
     bot.send_message(call.message.chat.id, '🚪 Створення нагороди скасовано.')
-    del make_card_data[call.message.chat.id]
-    del process_in_progress[call.message.chat.id]
+    make_card_data.pop(call.message.chat.id, None)
+    process_in_progress.pop(call.message.chat.id, None)
 

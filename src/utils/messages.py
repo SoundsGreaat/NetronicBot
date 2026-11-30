@@ -1,7 +1,37 @@
 from telebot import apihelper, types
 
-from config import user_data, bot
+from config import user_data, bot, make_card_data, process_in_progress
 from database import DatabaseConnection
+from utils.logger import logger
+
+
+def safe_delete_message(chat_id, message_id):
+    """Delete a message, ignoring Telegram refusals (older than 48 h, already deleted)."""
+    try:
+        bot.delete_message(chat_id, message_id)
+        return True
+    except apihelper.ApiTelegramException as e:
+        logger.info(f'Could not delete message {message_id} in {chat_id}: {e.description}')
+        return False
+
+
+CARD_SESSION_LOST_TEXT = ('⏳ Дані цієї дії вже неактуальні (бот перезапускався або її вже завершено).\n'
+                          'Почніть, будь ласка, спочатку з меню.')
+
+
+def card_session_ok(chat_id, *keys):
+    """Check that make_card_data still holds the keys a step needs.
+
+    The data lives only in memory, so after a bot restart (or a second click on an old button)
+    it is gone. Instead of failing silently, tell the user to start over and clear the state.
+    """
+    data = make_card_data.get(chat_id) or {}
+    if all(key in data for key in keys):
+        return True
+    make_card_data.pop(chat_id, None)
+    process_in_progress.pop(chat_id, None)
+    bot.send_message(chat_id, CARD_SESSION_LOST_TEXT)
+    return False
 
 
 def delete_messages(chat_id, dict_key='messages_to_delete'):
