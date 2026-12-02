@@ -1,3 +1,6 @@
+import time
+
+import requests
 from telebot import apihelper, types
 
 from config import user_data, bot, make_card_data, process_in_progress
@@ -13,6 +16,21 @@ def safe_delete_message(chat_id, message_id):
     except apihelper.ApiTelegramException as e:
         logger.info(f'Could not delete message {message_id} in {chat_id}: {e.description}')
         return False
+    except requests.exceptions.RequestException as e:
+        logger.warning(f'Could not delete message {message_id} in {chat_id} (network): {e}')
+        return False
+
+
+def tg_retry(func, *args, attempts=3, delay=2, **kwargs):
+    """Call a bot API method, retrying short network outages to api.telegram.org."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return func(*args, **kwargs)
+        except requests.exceptions.RequestException as e:
+            if attempt == attempts:
+                raise
+            logger.warning(f'{getattr(func, "__name__", func)} failed (network, attempt {attempt}): {e}')
+            time.sleep(delay * attempt)
 
 
 CARD_SESSION_LOST_TEXT = ('⏳ Дані цієї дії вже неактуальні (бот перезапускався або її вже завершено).\n'

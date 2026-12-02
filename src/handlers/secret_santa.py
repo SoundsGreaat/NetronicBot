@@ -9,6 +9,7 @@ from database import DatabaseConnection
 from handlers import authorized_only
 from utils.logger import logger
 from utils.main_menu_buttons import button_names
+from utils.messages import safe_delete_message, tg_retry
 from utils.scheduler import run_update_secret_santa_sheet, scheduler
 from utils.secret_santa_reminder import secret_santa_notification_wrapper
 
@@ -341,7 +342,7 @@ def secret_santa_fill_info_ans(message, skip_phone=False, delete_message=True):
     if not secret_santa_data[message.chat.id].get('address'):
         secret_santa_data[message.chat.id]['address'] = message.text
         sent_message = secret_santa_data[message.chat.id]['sent_message']
-        bot.delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, message.message_id)
         with DatabaseConnection() as (conn, cursor):
             cursor.execute('SELECT phone FROM employees WHERE telegram_user_id = %s', (message.chat.id,))
             employee_phone = cursor.fetchone()[0]
@@ -360,7 +361,8 @@ def secret_santa_fill_info_ans(message, skip_phone=False, delete_message=True):
             message_text = '🎅 Введи, будь ласка, свій номер телефону для зв\'язку'
             reply_markup = None
 
-        sent_message = bot.edit_message_text(
+        sent_message = tg_retry(
+            bot.edit_message_text,
             message_text,
             message.chat.id,
             sent_message.message_id,
@@ -375,8 +377,8 @@ def secret_santa_fill_info_ans(message, skip_phone=False, delete_message=True):
             secret_santa_data[message.chat.id]['phone'] = message.text
         sent_message = secret_santa_data[message.chat.id]['sent_message']
         if delete_message:
-            bot.delete_message(message.chat.id, message.message_id)
-        sent_message = bot.edit_message_text('🎅 Введіть ваші побажання, що би ви хотіли отримати?'
+            safe_delete_message(message.chat.id, message.message_id)
+        sent_message = tg_retry(bot.edit_message_text, '🎅 Введіть ваші побажання, що би ви хотіли отримати?'
                                              '\nПостарайтеся бути якомога конкретнішими:', message.chat.id,
                                              sent_message.message_id)
         secret_santa_data[message.chat.id]['sent_message'] = sent_message
@@ -384,8 +386,8 @@ def secret_santa_fill_info_ans(message, skip_phone=False, delete_message=True):
     elif not secret_santa_data[message.chat.id].get('requests'):
         secret_santa_data[message.chat.id]['requests'] = message.text
         sent_message = secret_santa_data[message.chat.id]['sent_message']
-        bot.delete_message(message.chat.id, message.message_id)
-        sent_message = bot.edit_message_text('🎅 Супер! А що би ви НЕ хотіли отримати?'
+        safe_delete_message(message.chat.id, message.message_id)
+        sent_message = tg_retry(bot.edit_message_text, '🎅 Супер! А що би ви НЕ хотіли отримати?'
                                              '\nПостарайтеся бути якомога конкретнішими:', message.chat.id,
                                              sent_message.message_id)
         secret_santa_data[message.chat.id]['sent_message'] = sent_message
@@ -411,13 +413,20 @@ def secret_santa_fill_info_ans(message, skip_phone=False, delete_message=True):
             conn.commit()
         scheduler.add_job(run_update_secret_santa_sheet, trigger='date', run_date=datetime.datetime.now())
 
-        sent_message = secret_santa_data[message.chat.id]['sent_message']
-        bot.delete_message(message.chat.id, message.message_id)
-        bot.delete_message(message.chat.id, sent_message.message_id)
-        bot.send_message(message.chat.id, '🎅 Дякую за твої відповіді!'
-                                          '\nТепер почекаємо поки всі збираються для гри!')
-        del process_in_progress[message.chat.id]
-        del secret_santa_data[message.chat.id]
+        # Анкета вже в базі: спершу знімаємо стан, щоб збій зв'язку нижче не лишив людину «завислою».
+        sent_message = secret_santa_data.pop(message.chat.id)['sent_message']
+        process_in_progress.pop(message.chat.id, None)
+        safe_delete_message(message.chat.id, message.message_id)
+        safe_delete_message(message.chat.id, sent_message.message_id)
+        tg_retry(bot.send_message, message.chat.id, '🎅 Дякую за твої відповіді!'
+                                                    '\nТепер почекаємо поки всі збираються для гри!')
+
+    else:
+        # Стан лишився після збою — анкета вже збережена, просто завершуємо.
+        process_in_progress.pop(message.chat.id, None)
+        secret_santa_data.pop(message.chat.id, None)
+        tg_retry(bot.send_message, message.chat.id, '🎅 Вашу анкету вже збережено. Переглянути чи змінити її '
+                                                    'можна в меню «🎅 Таємний Санта».')
 
 
 @bot.callback_query_handler(func=lambda call: call.data == 'secret_santa_confirm_phone')
@@ -518,13 +527,13 @@ def secret_santa_change_info_ans(message):
         except Exception as e:
             logger.error(f'Error sending updated Secret Santa info to employee ID {secret_santa_telegram_id}: {e}')
 
-    sent_message = secret_santa_data[message.chat.id]['sent_message']
-    bot.delete_message(message.chat.id, message.message_id)
-    bot.delete_message(message.chat.id, sent_message.message_id)
-    bot.send_message(message.chat.id, '🎅 Інформацію успішно змінено.')
+    sent_message = secret_santa_data.pop(message.chat.id, {}).get('sent_message')
+    process_in_progress.pop(message.chat.id, None)
     _refresh_sheet()
-    del process_in_progress[message.chat.id]
-    del secret_santa_data[message.chat.id]
+    safe_delete_message(message.chat.id, message.message_id)
+    if sent_message:
+        safe_delete_message(message.chat.id, sent_message.message_id)
+    tg_retry(bot.send_message, message.chat.id, '🎅 Інформацію успішно змінено.')
 
 
 @bot.callback_query_handler(func=lambda call: call.data == 'santa_notify_users')
