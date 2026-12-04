@@ -8,4 +8,5 @@ def initialize_bot():
         decrypt_session(FERNET_KEY, input_file=SESSION_ENCRYPTED_PATH,
                         output_file=SESSION_DECRYPTED_PATH)
     update_authorized_users(authorized_ids)
-    bot.infinity_polling()
+    # Short long-poll cycle: a stalled getUpdates is noticed after ~15 s instead of ~25 s.
+    bot.infinity_polling(timeout=15, long_polling_timeout=10)
