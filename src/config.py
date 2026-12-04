@@ -4,6 +4,8 @@ from collections import defaultdict
 from openai import OpenAI
 from telebot import TeleBot
 
+from utils import tg_network
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 FONT_EVOLVENTA = os.path.join(BASE_DIR, 'assets/fonts/Evolventa-Regular.ttf')
@@ -110,3 +112,4 @@ process_in_progress = {}
 
 client = OpenAI()
 bot = TeleBot(BOT_TOKEN)
+tg_network.install(bot)
